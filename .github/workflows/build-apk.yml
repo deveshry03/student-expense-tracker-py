@@ -1,0 +1,71 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Flet Android APK
+        id: build
+        uses: flet-dev/flet-build-action@v1
+        with:
+          target: apk
+          runner-python-version: "3.12"
+          bundled-python-version: "3.12"
+          build-number: ${{ github.run_number }}
+
+      - name: Prepare direct APK file
+        id: apk
+        shell: bash
+        run: |
+          mkdir -p dist
+          APK_FILE=$(find build/apk -maxdepth 3 -name "*.apk" 2>/dev/null | head -n 1 || true)
+          if [ -z "$APK_FILE" ] && [ -n "${{ steps.build.outputs.archive-path }}" ] && [ -f "${{ steps.build.outputs.archive-path }}" ]; then
+            mkdir -p extracted
+            case "${{ steps.build.outputs.archive-path }}" in
+              *.zip) unzip -q "${{ steps.build.outputs.archive-path }}" -d extracted ;;
+              *.tar.gz|*.tgz) tar -xzf "${{ steps.build.outputs.archive-path }}" -C extracted ;;
+              *.apk) cp "${{ steps.build.outputs.archive-path }}" extracted/app-release.apk ;;
+            esac
+            APK_FILE=$(find extracted -name "*.apk" 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$APK_FILE" ]; then
+            echo "Could not locate generated .apk file"
+            exit 1
+          fi
+          cp "$APK_FILE" dist/pocketguard-student.apk
+          echo "apk-path=dist/pocketguard-student.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pocketguard-student-apk
+          path: ${{ steps.apk.outputs.apk-path }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish Direct Android Download Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PocketGuard v1.0.${{ github.run_number }}
+          make_latest: true
+          body: |
+            Direct Android APK download for **PocketGuard** (Python + Flet).
+
+            Download `pocketguard-student.apk` below on your Android device and tap to install.
+          files: dist/pocketguard-student.apk
